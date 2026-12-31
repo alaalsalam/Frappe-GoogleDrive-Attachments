@@ -135,6 +135,10 @@ doctype_list_js = {
 # 	"ToDo": "custom_app.overrides.CustomToDo"
 # }
 
+override_doctype_class = {
+    "File": "frappe_gdrive_attachments.overrides.GDriveFile"
+}
+
 # Document Events
 # ---------------
 # Hook on document methods and events

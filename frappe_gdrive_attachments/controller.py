@@ -38,9 +38,7 @@ class GoogleDriveOperations(object):
         try:
             oauth_obj = GoogleOAuth("drive") 
             access_token = self.get_access_token()
-            refresh_token = self.config.get_password(
-                fieldname="refresh_token", raise_exception=False
-            )
+            refresh_token = self.get_refresh_token()
             # pass both into the Frappe helper
             google_drive = oauth_obj.get_google_service_object(
                 access_token,
@@ -49,19 +47,26 @@ class GoogleDriveOperations(object):
 
             return google_drive, self.config
         except Exception as e:
-            frappe.throw(_("Error initializing Google Drive service: {0}").format(str(e)))
+            frappe.throw(frappe._("Error initializing Google Drive service: {0}").format(str(e)))
         
+    def get_refresh_token(self):
+        """Frappe's Google OAuth callback for the "drive" scope always stores the new
+        token on the Google Drive (backup) doctype, so prefer that one and fall back
+        to the token saved on this config."""
+        return frappe.get_single("Google Drive").get_password(
+            fieldname="refresh_token", raise_exception=False
+        ) or self.config.get_password(fieldname="refresh_token", raise_exception=False)
+
     def get_access_token(self):
         """Get access token for Google Drive API"""
-        if not self.config.refresh_token:
+        refresh_token = self.get_refresh_token()
+        if not refresh_token:
             button_label = frappe.bold(frappe._("Authorize Google Drive Access"))
             frappe.throw(frappe._("Click on {0} to generate Refresh Token.").format(button_label))
 
         oauth_obj = GoogleOAuth("drive")
         try:
-            r = oauth_obj.refresh_access_token(
-                self.config.get_password(fieldname="refresh_token", raise_exception=False)
-            )
+            r = oauth_obj.refresh_access_token(refresh_token)
             return r.get("access_token")
         except Exception as e:
             frappe.throw(frappe._("Error getting access token: {0}").format(str(e)))
@@ -225,41 +230,67 @@ def gdrive_file_regex_match(file_url):
         r'^(/api/method/frappe_gdrive_attachments\.controller\.serve_file|https://drive\.google\.com)',
         file_url
     )
-
-
-@frappe.whitelist()
+    
+@frappe.whitelist(methods=["POST"])
 def authorize_access(reauthorize=False, code=None):
-    """Authorize Google Drive access using Frappe's OAuth"""
-    try:
-        config = frappe.get_doc('Google Drive Attachment Config', 'Google Drive Attachment Config')
-        
-        oauth_code = config.authorization_code if not code else code
-        oauth_obj = GoogleOAuth("drive")
+	"""
+	If no Authorization code get it from Google and then request for Refresh Token.
+	Google Contact Name is set to flags to set_value after Authorization Code is obtained.
+	"""
 
-        if not oauth_code or reauthorize:
-            if reauthorize:
-                frappe.db.set_single_value("Google Drive Attachment Config", "parent_folder_id", "")
-            
-            # Generate authorization URL
-            return oauth_obj.get_authentication_url(
+	oauth_code = frappe.db.get_single_value("Google Drive Attachment Config", "authorization_code") if not code else code
+	oauth_obj = GoogleOAuth("drive")
+
+	if not oauth_code or reauthorize:
+		if reauthorize:
+			frappe.db.set_single_value("Google Drive Attachment Config", "backup_folder_id", "")
+		return oauth_obj.get_authentication_url(
 			{
 				"redirect": f"/app/Form/{quote('Google Drive Attachment Config')}",
 			},
-            )
+		)
 
-        # Exchange authorization code for tokens
-        r = oauth_obj.authorize(oauth_code)
+	r = oauth_obj.authorize(oauth_code)
+	frappe.db.set_single_value(
+		"Google Drive Attachment Config",
+		{"authorization_code": oauth_code, "refresh_token": r.get("refresh_token")},
+	)
+	frappe.db.commit()
+
+
+# @frappe.whitelist()
+# def authorize_access(reauthorize=False, code=None):
+#     """Authorize Google Drive access using Frappe's OAuth"""
+#     try:
+#         config = frappe.get_doc('Google Drive Attachment Config', 'Google Drive Attachment Config')
         
-        # Update config with tokens
-        frappe.db.set_single_value("Google Drive Attachment Config", {
-            "authorization_code": oauth_code,
-            "refresh_token": r.get("refresh_token")
-        })
+#         oauth_code = config.authorization_code if not code else code
+#         oauth_obj = GoogleOAuth("drive")
+
+#         if not oauth_code or reauthorize:
+#             if reauthorize:
+#                 frappe.db.set_single_value("Google Drive Attachment Config", "parent_folder_id", "")
+            
+#             # Generate authorization URL
+#             return oauth_obj.get_authentication_url(
+# 			{
+# 				"redirect": f"/app/Form/{quote('Google Drive Attachment Config')}",
+# 			},
+#             )
+
+#         # Exchange authorization code for tokens
+#         r = oauth_obj.authorize(oauth_code)
         
-        return {"success": True, "message": "Authorization successful"}
+#         # Update config with tokens
+#         frappe.db.set_single_value("Google Drive Attachment Config", {
+#             "authorization_code": oauth_code,
+#             "refresh_token": r.get("refresh_token")
+#         })
         
-    except Exception as e:
-        frappe.throw(frappe._("Error during authorization: {0}").format(str(e)))
+#         return {"success": True, "message": "Authorization successful"}
+        
+#     except Exception as e:
+#         frappe.throw(frappe._("Error during authorization: {0}").format(str(e)))
 
 
 @frappe.whitelist()
