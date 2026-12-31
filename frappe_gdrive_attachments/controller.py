@@ -82,7 +82,7 @@ class GoogleDriveOperations(object):
         """Get the folder ID where files should be uploaded"""
         return self.config.parent_folder_id or 'root'
     
-    def upload_file_to_drive(self, file_path, file_name, parent_doctype, parent_name=None):
+    def upload_file_to_drive(self, file_path, file_name, parent_doctype, parent_name=None, is_private=1):
         """Upload file to Google Drive directly to parent folder"""
         try:
             # Get the upload folder ID (parent folder only, no nested structure)
@@ -127,8 +127,11 @@ class GoogleDriveOperations(object):
                 fields='id, name, webViewLink, webContentLink'
             ).execute()
             
-            # Set file permissions based on configuration
-            self.set_file_permissions(file_result.get('id'))
+            # Set file permissions based on configuration. Only public files are
+            # opened via their direct Drive link; private ones are served through
+            # serve_file, and their file_id is visible in that URL, so never share them.
+            if not is_private:
+                self.set_file_permissions(file_result.get('id'))
             
             return file_result
             
@@ -335,7 +338,8 @@ def file_upload_to_gdrive(doc, method):
             file_path, 
             doc.file_name, 
             parent_doctype, 
-            parent_name
+            parent_name,
+            is_private=doc.is_private
         )
         
         # Update file URL based on privacy
@@ -468,7 +472,8 @@ def upload_existing_file_to_gdrive(file_doc):
             file_path, 
             doc.file_name, 
             parent_doctype, 
-            parent_name
+            parent_name,
+            is_private=doc.is_private
         )
         
         # Update file URL
